@@ -24,6 +24,7 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -32,6 +33,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -47,6 +49,14 @@ var (
 
 	// ErrOutOfBounds represents an error that the index is out of bounds
 	ErrOutOfBounds = errors.New("tiled/render: index out of bounds")
+
+	// ErrUnsupportedTileRenderSize represents an error in an unknown tileset tile render size.
+	ErrUnsupportedTileRenderSize = errors.New("tiled/render: unsupported tile render size")
+	// ErrUnsupportedFillMode represents an error in an unknown tileset fill mode.
+	ErrUnsupportedFillMode = errors.New("tiled/render: unsupported tile fill mode")
+	// ErrInvalidTileSize represents an error that a tile image or the map's grid
+	// cell has non-positive dimensions, so the tile cannot be scaled to the grid.
+	ErrInvalidTileSize = errors.New("tiled/render: invalid tile size")
 )
 
 // RendererEngine is the interface implemented by objects that provide rendering engine for Tiled maps.
@@ -78,8 +88,13 @@ type Renderer struct {
 	m         *tiled.Map
 	Result    *image.NRGBA // The image result after rendering using the Render functions.
 	tileCache map[uint32]image.Image
-	engine    RendererEngine
-	fs        fs.FS
+	// scaledTileCache holds tile images already scaled to the map's grid cell
+	// (for tilesets with TileRenderSize "grid"). It is kept separate from
+	// tileCache, which always holds the native-size images, so that tile
+	// objects and error paths are unaffected by grid scaling.
+	scaledTileCache map[uint32]image.Image
+	engine          RendererEngine
+	fs              fs.FS
 }
 
 // NewRenderer creates new rendering engine instance.
@@ -89,7 +104,7 @@ func NewRenderer(m *tiled.Map) (*Renderer, error) {
 
 // NewRendererWithFileSystem creates new rendering engine instance with a custom file system.
 func NewRendererWithFileSystem(m *tiled.Map, fs fs.FS) (*Renderer, error) {
-	r := &Renderer{m: m, tileCache: make(map[uint32]image.Image), fs: fs}
+	r := &Renderer{m: m, tileCache: make(map[uint32]image.Image), scaledTileCache: make(map[uint32]image.Image), fs: fs}
 	switch r.m.Orientation {
 	case "orthogonal":
 		r.engine = &OrthogonalRendererEngine{}
@@ -114,10 +129,13 @@ func (r *Renderer) open(f string) (io.ReadCloser, error) {
 	return r.fs.Open(filepath.ToSlash(f))
 }
 
+// getTileImage returns the tile's image at its native size, as stored in the
+// tileset. Flips and grid-cell scaling are applied by the callers, since the
+// correct order is: scale to the grid cell first, then flip (matching Tiled).
 func (r *Renderer) getTileImage(tile *tiled.LayerTile) (image.Image, error) {
 	timg, ok := r.tileCache[tile.Tileset.FirstGID+tile.ID]
 	if ok {
-		return r.engine.RotateTileImage(tile, timg), nil
+		return timg, nil
 	}
 	// Precache all tiles in tileset
 	if tile.Tileset.Image == nil {
@@ -156,7 +174,61 @@ func (r *Renderer) getTileImage(tile *tiled.LayerTile) (image.Image, error) {
 		}
 	}
 
-	return r.engine.RotateTileImage(tile, timg), nil
+	return timg, nil
+}
+
+// scaleTileToGrid applies the tileset's TileRenderSize/FillMode settings to a
+// native-size tile image. For TileRenderSize "tile" (the default) the image is
+// returned unchanged. For "grid" the image is scaled to the map's grid cell:
+// FillMode "stretch" (the default) fills the cell exactly, while
+// "preserve-aspect-fit" scales uniformly to fit inside the cell without
+// cropping, centered within a transparent cell-sized canvas (matching Tiled,
+// which centers the scaled tile in the cell). Scaled results are cached per
+// tile; unknown modes and invalid sizes return an error before anything is
+// cached, so a misconfigured tileset never pollutes other tiles' cache entries.
+func (r *Renderer) scaleTileToGrid(tile *tiled.LayerTile, img image.Image) (image.Image, error) {
+	switch tile.Tileset.TileRenderSize {
+	case "", tiled.TileRenderSizeTile:
+		return img, nil
+	case tiled.TileRenderSizeGrid:
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedTileRenderSize, tile.Tileset.TileRenderSize)
+	}
+
+	key := tile.Tileset.FirstGID + tile.ID
+	if scaled, ok := r.scaledTileCache[key]; ok {
+		return scaled, nil
+	}
+
+	gridW, gridH := r.m.TileWidth, r.m.TileHeight
+	srcSize := img.Bounds().Size()
+	if gridW <= 0 || gridH <= 0 || srcSize.X <= 0 || srcSize.Y <= 0 {
+		return nil, fmt.Errorf("%w: cannot scale %dx%d tile image to %dx%d grid cell",
+			ErrInvalidTileSize, srcSize.X, srcSize.Y, gridW, gridH)
+	}
+
+	var scaled image.Image
+	switch tile.Tileset.FillMode {
+	case "", tiled.FillModeStretch:
+		scaled = imaging.Resize(img, gridW, gridH, imaging.NearestNeighbor)
+	case tiled.FillModePreserveAspectFit:
+		// Uniformly scale by the smaller factor so the tile fits inside the
+		// cell without cropping (imaging.Fit is not used here because it only
+		// scales down, whereas Tiled also scales small tiles up).
+		scale := math.Min(float64(gridW)/float64(srcSize.X), float64(gridH)/float64(srcSize.Y))
+		fitW := max(1, min(int(math.RoundToEven(float64(srcSize.X)*scale)), gridW))
+		fitH := max(1, min(int(math.RoundToEven(float64(srcSize.Y)*scale)), gridH))
+		fit := imaging.Resize(img, fitW, fitH, imaging.NearestNeighbor)
+		canvas := image.NewNRGBA(image.Rect(0, 0, gridW, gridH))
+		offset := image.Pt((gridW-fitW)/2, (gridH-fitH)/2)
+		draw.Draw(canvas, fit.Bounds().Add(offset), fit, fit.Bounds().Min, draw.Src)
+		scaled = canvas
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedFillMode, tile.Tileset.FillMode)
+	}
+
+	r.scaledTileCache[key] = scaled
+	return scaled, nil
 }
 
 func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
@@ -184,6 +256,13 @@ func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
 			if err != nil {
 				return err
 			}
+
+			img, err = r.scaleTileToGrid(layer.Tiles[i], img)
+			if err != nil {
+				return err
+			}
+
+			img = r.engine.RotateTileImage(layer.Tiles[i], img)
 
 			pos := r.engine.GetTilePosition(x, y, img.Bounds().Size())
 			rect := image.Rectangle{Min: pos, Max: pos.Add(img.Bounds().Size())}

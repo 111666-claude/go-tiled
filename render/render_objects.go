@@ -183,6 +183,8 @@ func (r *Renderer) renderOneObject(layer *tiled.ObjectGroup, o *tiled.Object, sc
 		return err
 	}
 
+	img = r.engine.RotateTileImage(tile, img)
+
 	bounds := img.Bounds()
 	srcSize := bounds.Size()
 	dstSize := image.Pt(int(o.Width), int(o.Height))

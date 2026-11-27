@@ -6,6 +6,24 @@ import (
 	"path/filepath"
 )
 
+// Tile render size modes for Tileset.TileRenderSize (since Tiled 1.9).
+const (
+	// TileRenderSizeTile renders tiles at the tileset's own tile size (default).
+	TileRenderSizeTile = "tile"
+	// TileRenderSizeGrid renders tiles scaled to the map's grid cell size,
+	// using the tileset's FillMode to determine how the image is fitted.
+	TileRenderSizeGrid = "grid"
+)
+
+// Fill modes for Tileset.FillMode, applied when TileRenderSize is "grid" (since Tiled 1.9).
+const (
+	// FillModeStretch stretches the tile image to exactly fill the grid cell (default).
+	FillModeStretch = "stretch"
+	// FillModePreserveAspectFit scales the tile image uniformly to fit within
+	// the grid cell without cropping, centered in the cell.
+	FillModePreserveAspectFit = "preserve-aspect-fit"
+)
+
 // Tileset is collection of tiles
 type Tileset struct {
 	// Base directory
@@ -40,6 +58,12 @@ type Tileset struct {
 	TileCount int `xml:"tilecount,attr"`
 	// The number of tile columns in the tileset. For image collection tilesets it is editable and is used when displaying the tileset. (since 0.15)
 	Columns int `xml:"columns,attr"`
+	// The size to use when rendering tiles from this tileset on a tile layer: "tile" (default)
+	// renders at the tileset's tile size, "grid" scales tiles to the map's grid cell size. (since 1.9)
+	TileRenderSize string `xml:"tilerendersize,attr"`
+	// The fill mode to use when rendering tiles scaled to the grid cell size:
+	// "stretch" (default) or "preserve-aspect-fit". Only applies when TileRenderSize is "grid". (since 1.9)
+	FillMode string `xml:"fillmode,attr"`
 	// Offset in pixels, to be applied when drawing a tile from the related tileset. When not present, no offset is applied.
 	TileOffset *TilesetTileOffset `xml:"tileoffset"`
 	// Custom properties
