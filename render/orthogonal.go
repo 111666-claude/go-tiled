@@ -76,8 +76,10 @@ func (e *OrthogonalRendererEngine) PixelToScreenCoords(x, y float64) (float64, f
 	return x, y
 }
 
-// GetObjectAnchor returns the bottom-left point of a tile object's image, per the
-// Tiled spec's orthogonal alignment rule.
-func (e *OrthogonalRendererEngine) GetObjectAnchor(imgSize image.Point) image.Point {
-	return image.Pt(0, imgSize.Y-1)
+// GetObjectAnchor returns the anchor point of a tile object's image. With no
+// explicit tileset alignment it returns the bottom-left point, per the Tiled
+// spec's orthogonal alignment rule. An explicit Tiled objectalignment value
+// overrides that default.
+func (e *OrthogonalRendererEngine) GetObjectAnchor(imgSize image.Point, objectAlignment ...string) image.Point {
+	return resolveObjectAnchor(imgSize, alignmentArgument(objectAlignment), image.Pt(0, imgSize.Y-1))
 }

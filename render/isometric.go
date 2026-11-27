@@ -109,8 +109,10 @@ func (e *IsometricRendererEngine) PixelToScreenCoords(x, y float64) (float64, fl
 	return sx, sy
 }
 
-// GetObjectAnchor returns the bottom-center point of a tile object's image, per
-// the Tiled spec's isometric alignment rule.
-func (e *IsometricRendererEngine) GetObjectAnchor(imgSize image.Point) image.Point {
-	return image.Pt(imgSize.X/2, imgSize.Y-1)
+// GetObjectAnchor returns the anchor point of a tile object's image. With no
+// explicit tileset alignment it returns the bottom-center point, per the Tiled
+// spec's isometric alignment rule. An explicit Tiled objectalignment value
+// overrides that default.
+func (e *IsometricRendererEngine) GetObjectAnchor(imgSize image.Point, objectAlignment ...string) image.Point {
+	return resolveObjectAnchor(imgSize, alignmentArgument(objectAlignment), image.Pt(imgSize.X/2, imgSize.Y-1))
 }

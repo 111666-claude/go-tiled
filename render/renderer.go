@@ -68,9 +68,14 @@ type RendererEngine interface {
 	PixelToScreenCoords(x, y float64) (float64, float64)
 	// GetObjectAnchor returns the point within a tile object's (unrotated) image,
 	// sized imgSize, that should align to the object's projected screen position.
-	// Per the Tiled spec this is orientation-dependent: bottom-left for orthogonal
-	// maps, bottom-center for isometric maps.
-	GetObjectAnchor(imgSize image.Point) image.Point
+	// Per the Tiled spec this is orientation-dependent by default: bottom-left for
+	// orthogonal/hexagonal maps, bottom-center for isometric maps.
+	//
+	// If a Tiled tileset objectalignment value (e.g. "topleft" or "center") is
+	// supplied it overrides the orientation default. Calling it without the
+	// optional argument preserves the orientation default, as does an empty,
+	// "unspecified" or unrecognized alignment value.
+	GetObjectAnchor(imgSize image.Point, objectAlignment ...string) image.Point
 }
 
 // Renderer represents an rendering engine.

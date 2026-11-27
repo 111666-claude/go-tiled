@@ -163,6 +163,58 @@ func (r *Renderer) RenderGroupObjectGroup(groupID, objectGroupID int) error {
 	return r._renderObjectGroup(layer)
 }
 
+// alignmentArgument returns the first optional alignment argument passed to
+// RendererEngine.GetObjectAnchor, or "" when it was called without one.
+func alignmentArgument(optional []string) string {
+	if len(optional) == 0 {
+		return ""
+	}
+	return optional[0]
+}
+
+// ResolveObjectAnchor maps a Tiled tileset objectalignment value (the TMX
+// "objectalignment" attribute, since Tiled 1.4) to the anchor point inside a
+// tile-object image of the given size.
+//
+// defaultAnchor is the orientation-specific anchor to fall back to. It is
+// returned for the empty and "unspecified" values as well as for any value
+// that is not recognized, so an invalid alignment always has a deterministic,
+// in-bounds result instead of hiding or displacing the object unexpectedly.
+//
+// Points use the same bottom/right pixel-index convention as the per-engine
+// default anchors (e.g. the bottom edge is size.Y-1).
+func ResolveObjectAnchor(imgSize image.Point, objectAlignment string, defaultAnchor image.Point) image.Point {
+	return resolveObjectAnchor(imgSize, objectAlignment, defaultAnchor)
+}
+
+func resolveObjectAnchor(imgSize image.Point, objectAlignment string, defaultAnchor image.Point) image.Point {
+	w, h := imgSize.X, imgSize.Y
+	switch objectAlignment {
+	case tiled.ObjectAlignmentTopLeft:
+		return image.Pt(0, 0)
+	case tiled.ObjectAlignmentTop:
+		return image.Pt(w/2, 0)
+	case tiled.ObjectAlignmentTopRight:
+		return image.Pt(w-1, 0)
+	case tiled.ObjectAlignmentLeft:
+		return image.Pt(0, h/2)
+	case tiled.ObjectAlignmentCenter:
+		return image.Pt(w/2, h/2)
+	case tiled.ObjectAlignmentRight:
+		return image.Pt(w-1, h/2)
+	case tiled.ObjectAlignmentBottomLeft:
+		return image.Pt(0, h-1)
+	case tiled.ObjectAlignmentBottom:
+		return image.Pt(w/2, h-1)
+	case tiled.ObjectAlignmentBottomRight:
+		return image.Pt(w-1, h-1)
+	default:
+		// "", "unspecified" and every invalid value preserve the map
+		// orientation's original default anchor.
+		return defaultAnchor
+	}
+}
+
 func (r *Renderer) renderOneObject(layer *tiled.ObjectGroup, o *tiled.Object, screenX, screenY float64) error {
 	if !o.Visible {
 		return nil
@@ -191,7 +243,13 @@ func (r *Renderer) renderOneObject(layer *tiled.ObjectGroup, o *tiled.Object, sc
 		img = imaging.Resize(img, dstSize.X, dstSize.Y, imaging.NearestNeighbor)
 	}
 
-	anchor := r.engine.GetObjectAnchor(img.Bounds().Size())
+	// The anchor is computed on the final (object-sized) image, so scaling the
+	// tile object keeps the same alignment point proportional to the new size.
+	var objectAlignment string
+	if tile.Tileset != nil {
+		objectAlignment = tile.Tileset.ObjectAlignment
+	}
+	anchor := r.engine.GetObjectAnchor(img.Bounds().Size(), objectAlignment)
 
 	var originPoint image.Point
 

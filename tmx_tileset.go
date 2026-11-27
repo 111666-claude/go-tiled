@@ -41,6 +41,13 @@ type Tileset struct {
 	TileCount int `xml:"tilecount,attr"`
 	// The number of tile columns in the tileset. For image collection tilesets it is editable and is used when displaying the tileset. (since 0.15)
 	Columns int `xml:"columns,attr"`
+	// Controls the alignment for tile objects. Valid values are "unspecified",
+	// "topleft", "top", "topright", "left", "center", "right", "bottomleft",
+	// "bottom" and "bottomright" (see the ObjectAlignment* constants). When empty
+	// or "unspecified", tile objects keep the map-orientation default anchor
+	// (bottom-left for orthogonal/hexagonal maps, bottom-center for isometric maps).
+	// (since Tiled 1.4, defaults to "unspecified" for compatibility reasons)
+	ObjectAlignment string `xml:"objectalignment,attr"`
 	// Offset in pixels, to be applied when drawing a tile from the related tileset. When not present, no offset is applied.
 	TileOffset *TilesetTileOffset `xml:"tileoffset"`
 	// Custom properties
@@ -54,6 +61,33 @@ type Tileset struct {
 	// Contains the list of Wang sets defined for this tileset.
 	WangSets WangSets `xml:"wangsets>wangset"`
 }
+
+// Tileset object alignment values for Tileset.ObjectAlignment (the TMX
+// "objectalignment" attribute, since Tiled 1.4).
+const (
+	// ObjectAlignmentUnspecified keeps the map-orientation default anchor.
+	ObjectAlignmentUnspecified = "unspecified"
+	// ObjectAlignmentTopLeft anchors tile objects at their top-left corner.
+	ObjectAlignmentTopLeft = "topleft"
+	// ObjectAlignmentTop anchors tile objects at the center of their top edge.
+	ObjectAlignmentTop = "top"
+	// ObjectAlignmentTopRight anchors tile objects at their top-right corner.
+	ObjectAlignmentTopRight = "topright"
+	// ObjectAlignmentLeft anchors tile objects at the center of their left edge.
+	ObjectAlignmentLeft = "left"
+	// ObjectAlignmentCenter anchors tile objects at their center.
+	ObjectAlignmentCenter = "center"
+	// ObjectAlignmentRight anchors tile objects at the center of their right edge.
+	ObjectAlignmentRight = "right"
+	// ObjectAlignmentBottomLeft anchors tile objects at their bottom-left corner
+	// (the orthogonal/hexagonal orientation default).
+	ObjectAlignmentBottomLeft = "bottomleft"
+	// ObjectAlignmentBottom anchors tile objects at the center of their bottom edge
+	// (the isometric orientation default).
+	ObjectAlignmentBottom = "bottom"
+	// ObjectAlignmentBottomRight anchors tile objects at their bottom-right corner.
+	ObjectAlignmentBottomRight = "bottomright"
+)
 
 // BaseDir returns the base directory.
 func (ts *Tileset) BaseDir() string {

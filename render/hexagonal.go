@@ -144,9 +144,11 @@ func (e *HexagonalRendererEngine) PixelToScreenCoords(x, y float64) (float64, fl
 	return x, y
 }
 
-// GetObjectAnchor returns the bottom-left point of a tile object's image. Tiled's
-// default tile-object alignment is bottom-center only for isometric maps; every
-// other orientation, including hexagonal, defaults to bottom-left.
-func (e *HexagonalRendererEngine) GetObjectAnchor(imgSize image.Point) image.Point {
-	return image.Pt(0, imgSize.Y-1)
+// GetObjectAnchor returns the anchor point of a tile object's image. With no
+// explicit tileset alignment it returns the bottom-left point: Tiled's default
+// tile-object alignment is bottom-center only for isometric maps; every other
+// orientation, including hexagonal, defaults to bottom-left. An explicit Tiled
+// objectalignment value overrides that default.
+func (e *HexagonalRendererEngine) GetObjectAnchor(imgSize image.Point, objectAlignment ...string) image.Point {
+	return resolveObjectAnchor(imgSize, alignmentArgument(objectAlignment), image.Pt(0, imgSize.Y-1))
 }
