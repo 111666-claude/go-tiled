@@ -24,6 +24,7 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -34,6 +35,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/disintegration/imaging"
 	"github.com/lafriks/go-tiled"
@@ -47,6 +49,9 @@ var (
 
 	// ErrOutOfBounds represents an error that the index is out of bounds
 	ErrOutOfBounds = errors.New("tiled/render: index out of bounds")
+
+	// ErrTileImageNotFound represents an error that a tile has no image to draw.
+	ErrTileImageNotFound = errors.New("tiled/render: tile image not found")
 )
 
 // RendererEngine is the interface implemented by objects that provide rendering engine for Tiled maps.
@@ -115,14 +120,46 @@ func (r *Renderer) open(f string) (io.ReadCloser, error) {
 }
 
 func (r *Renderer) getTileImage(tile *tiled.LayerTile) (image.Image, error) {
+	return r.getTileImageAt(tile, 0, false)
+}
+
+// getTileImageAt returns the image for tile. When animate is true the tile's
+// animation timeline (if any) is sampled at elapsed; the flip flags, offset and
+// other properties are always taken from the layer tile, so every cell that
+// references the same animated tile shows the same frame at the same time
+// regardless of which cell is being drawn.
+//
+// Passing animate=false is exactly equivalent to the original, static
+// behaviour: the tile's own image is drawn, never a frame of its animation.
+func (r *Renderer) getTileImageAt(tile *tiled.LayerTile, elapsed time.Duration, animate bool) (image.Image, error) {
+	drawTile := tile
+	if animate && tile.Tileset != nil {
+		if frameID := tile.Tileset.GetAnimationTileID(tile.ID, elapsed); frameID != tile.ID {
+			// Frame images are looked up by their own local ID within the same
+			// tileset; only the layer tile's flips carry over.
+			drawTile = &tiled.LayerTile{ID: frameID, Tileset: tile.Tileset}
+		}
+	}
+
+	timg, err := r.loadTileImage(drawTile)
+	if err != nil {
+		return nil, err
+	}
+	return r.engine.RotateTileImage(tile, timg), nil
+}
+
+// loadTileImage returns the unrotated tile image for tile, loading and caching
+// it (and, for image based tilesets, every other tile in the same tileset)
+// on demand.
+func (r *Renderer) loadTileImage(tile *tiled.LayerTile) (image.Image, error) {
 	timg, ok := r.tileCache[tile.Tileset.FirstGID+tile.ID]
 	if ok {
-		return r.engine.RotateTileImage(tile, timg), nil
+		return timg, nil
 	}
 	// Precache all tiles in tileset
 	if tile.Tileset.Image == nil {
 		for i := 0; i < len(tile.Tileset.Tiles); i++ {
-			if tile.Tileset.Tiles[i].ID == tile.ID {
+			if tile.Tileset.Tiles[i].ID == tile.ID && tile.Tileset.Tiles[i].Image != nil {
 				sf, err := r.open(tile.Tileset.GetFileFullPath(tile.Tileset.Tiles[i].Image.Source))
 				if err != nil {
 					return nil, err
@@ -156,10 +193,21 @@ func (r *Renderer) getTileImage(tile *tiled.LayerTile) (image.Image, error) {
 		}
 	}
 
-	return r.engine.RotateTileImage(tile, timg), nil
+	if timg == nil {
+		return nil, fmt.Errorf("%w: tile %d in tileset %q", ErrTileImageNotFound, tile.ID, tile.Tileset.Name)
+	}
+
+	return timg, nil
 }
 
 func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
+	return r._renderLayerAt(layer, 0, false)
+}
+
+// _renderLayerAt draws a single tile layer, sampling each tile's animation at
+// elapsed when animate is true. When animate is false the layer is drawn
+// exactly as before: every tile shows its own image, with no time dependency.
+func (r *Renderer) _renderLayerAt(layer *tiled.Layer, elapsed time.Duration, animate bool) error {
 	var xs, xe, xi, ys, ye, yi int
 	if r.m.RenderOrder == "" || r.m.RenderOrder == "right-down" {
 		xs = 0
@@ -175,12 +223,16 @@ func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
 	i := 0
 	for y := ys; y*yi < ye; y = y + yi {
 		for x := xs; x*xi < xe; x = x + xi {
+			if i >= len(layer.Tiles) {
+				return ErrOutOfBounds
+			}
+
 			if layer.Tiles[i].IsNil() {
 				i++
 				continue
 			}
 
-			img, err := r.getTileImage(layer.Tiles[i])
+			img, err := r.getTileImageAt(layer.Tiles[i], elapsed, animate)
 			if err != nil {
 				return err
 			}
@@ -224,6 +276,18 @@ func (r *Renderer) RenderLayer(id int) error {
 	return r._renderLayer(r.m.Layers[id])
 }
 
+// RenderLayerAt renders single map layer at the given point in the animation
+// timeline. Animated tiles display the frame that is active after elapsed
+// milliseconds of playback, looping indefinitely; static tiles and tiles
+// without animation are drawn exactly as RenderLayer draws them. Flip flags,
+// tile offsets and every other per-cell property are preserved.
+func (r *Renderer) RenderLayerAt(id int, elapsed time.Duration) error {
+	if id >= len(r.m.Layers) {
+		return ErrOutOfBounds
+	}
+	return r._renderLayerAt(r.m.Layers[id], elapsed, true)
+}
+
 // RenderVisibleLayers renders all visible map layers.
 func (r *Renderer) RenderVisibleLayers() error {
 	for i := range r.m.Layers {
@@ -237,6 +301,39 @@ func (r *Renderer) RenderVisibleLayers() error {
 	}
 
 	return nil
+}
+
+// RenderVisibleLayersAt renders all visible map layers at the given point in
+// the animation timeline. Animated tiles display the frame that is active
+// after elapsed milliseconds of playback, looping indefinitely; static tiles
+// and tiles without animation are drawn exactly as RenderVisibleLayers draws
+// them.
+func (r *Renderer) RenderVisibleLayersAt(elapsed time.Duration) error {
+	for i := range r.m.Layers {
+		if !r.m.Layers[i].Visible {
+			continue
+		}
+
+		if err := r.RenderLayerAt(i, elapsed); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// RenderGroupLayerAt renders single map layer in a certain group at the given
+// point in the animation timeline, sampling animated tiles like RenderLayerAt.
+func (r *Renderer) RenderGroupLayerAt(groupID, layerID int, elapsed time.Duration) error {
+	if groupID >= len(r.m.Groups) {
+		return ErrOutOfBounds
+	}
+	group := r.m.Groups[groupID]
+
+	if layerID >= len(group.Layers) {
+		return ErrOutOfBounds
+	}
+	return r._renderLayerAt(group.Layers[layerID], elapsed, true)
 }
 
 // Clear clears the render result to allow for separation of layers. For example, you can

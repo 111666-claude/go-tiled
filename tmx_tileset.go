@@ -3,7 +3,9 @@ package tiled
 import (
 	"errors"
 	"image"
+	"math"
 	"path/filepath"
+	"time"
 )
 
 // Tileset is collection of tiles
@@ -129,6 +131,151 @@ type AnimationFrame struct {
 	Duration uint32 `xml:"duration,attr"`
 }
 
+// AnimationDuration returns the total length of the animation loop of the tile
+// with the given local ID. It is the sum of the durations of the frames that
+// can actually be displayed: frames with a zero duration and frames that
+// reference a tile which does not exist in this tileset are ignored, since they
+// either never contribute any visible time or cannot be rendered. The returned
+// duration is zero for static tiles, tiles without animation, and animations
+// that consist solely of such unusable frames.
+func (ts *Tileset) AnimationDuration(tileID uint32) time.Duration {
+	tile, err := ts.GetTilesetTile(tileID)
+	if err != nil {
+		return 0
+	}
+
+	var total uint64
+	for _, frame := range tile.Animation {
+		if !ts.isUsableAnimationFrame(frame) {
+			continue
+		}
+		total += uint64(frame.Duration)
+	}
+
+	// Durations are stored in milliseconds; saturate rather than wrapping if a
+	// pathological animation would exceed the range of time.Duration.
+	if total > uint64(math.MaxInt64/int64(time.Millisecond)) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(total) * time.Millisecond
+}
+
+// GetAnimationTileID returns the local tile ID that should be displayed for
+// tileID after elapsed time of playback. Animations loop forever, so the
+// elapsed time is taken modulo the total animation length; a time that is
+// exactly on a frame boundary shows the frame that starts at that moment, and
+// a time that is exactly on the loop boundary wraps around to the first frame.
+//
+// Static tiles, tiles without animation, unknown tile IDs and animations made
+// up solely of unusable frames (zero duration, or a frame pointing at a tile
+// that does not exist in this tileset) return tileID unchanged, so callers can
+// always render the result.
+//
+// Elapsed time is measured in whole milliseconds, matching Tiled's frame
+// durations; something shorter than a millisecond is treated as zero. A
+// negative elapsed time is treated as zero. Only frames of the tile itself are
+// considered; an animation frame that references another animated tile is
+// drawn as that tile's own image rather than being expanded recursively.
+func (ts *Tileset) GetAnimationTileID(tileID uint32, elapsed time.Duration) uint32 {
+	tile, err := ts.GetTilesetTile(tileID)
+	if err != nil || tile == nil || len(tile.Animation) == 0 {
+		return tileID
+	}
+
+	// Frames that can never be displayed are dropped from the timeline entirely
+	// so that they cannot stall playback or select an image outside the tileset.
+	var total uint64
+	for _, frame := range tile.Animation {
+		if ts.isUsableAnimationFrame(frame) {
+			total += uint64(frame.Duration)
+		}
+	}
+	if total == 0 {
+		return tileID
+	}
+
+	if elapsed < 0 {
+		elapsed = 0
+	}
+
+	// Work in whole milliseconds as an unsigned value. time.Duration is an
+	// int64 nanosecond count, so this also makes the modulo immune to overflow
+	// for very large elapsed times.
+	elapsedMs := uint64(elapsed/time.Millisecond) % total
+
+	var cumulative uint64
+	var last uint32
+	for _, frame := range tile.Animation {
+		if !ts.isUsableAnimationFrame(frame) {
+			continue
+		}
+		last = frame.TileID
+		duration := uint64(frame.Duration)
+		if elapsedMs < cumulative+duration {
+			return frame.TileID
+		}
+		cumulative += duration
+	}
+
+	// Unreachable after the modulo above; the last usable frame is a safe
+	// fallback.
+	return last
+}
+
+// isUsableAnimationFrame reports whether frame can be part of a tile's
+// animation timeline. A frame needs a positive duration to be visible for any
+// amount of time, and must reference a tile that exists in this tileset so that
+// rendering it can never go out of bounds.
+func (ts *Tileset) isUsableAnimationFrame(frame *AnimationFrame) bool {
+	if frame == nil || frame.Duration == 0 {
+		return false
+	}
+	return ts.hasTile(frame.TileID)
+}
+
+// hasTile reports whether tileID refers to a tile present in this tileset. For
+// image collection tilesets (no single tileset image) only the explicitly
+// defined tiles that have an image exist; for image based tilesets every ID in
+// [0, tileCount) exists, where tileCount falls back to the number of tiles that
+// fit in the image when the tileset does not declare one.
+func (ts *Tileset) hasTile(tileID uint32) bool {
+	if ts.Image == nil {
+		for _, tile := range ts.Tiles {
+			if tile != nil && tile.ID == tileID && tile.Image != nil {
+				return true
+			}
+		}
+		return false
+	}
+
+	count := ts.TileCount
+	if count <= 0 {
+		count = ts.tileCountFromImage()
+	}
+	return tileID < uint32(count)
+}
+
+// tileCountFromImage derives the number of tiles in an image based tileset from
+// its atlas image geometry. It mirrors GetTileRect's column calculation and
+// returns zero when the geometry is not usable, which makes every frame ID
+// invalid and keeps playback on the tile's own static image.
+func (ts *Tileset) tileCountFromImage() int {
+	img, tw, th := ts.Image, ts.TileWidth, ts.TileHeight
+	if img == nil || tw <= 0 || th <= 0 {
+		return 0
+	}
+
+	columns := ts.Columns
+	if columns <= 0 {
+		columns = img.Width / (tw + ts.Spacing)
+	}
+	rows := img.Height / (th + ts.Spacing)
+	if columns <= 0 || rows <= 0 {
+		return 0
+	}
+	return columns * rows
+}
+
 // GetTileRect returns a rectangle that contains the tile in the tileset.Image
 func (ts *Tileset) GetTileRect(tileID uint32) image.Rectangle {
 	tilesetColumns := ts.Columns
@@ -153,7 +300,7 @@ func (ts *Tileset) GetTileRect(tileID uint32) image.Rectangle {
 func (ts *Tileset) GetTilesetTile(tileID uint32) (*TilesetTile, error) {
 	var tile *TilesetTile
 	for _, t := range ts.Tiles {
-		if t.ID == tileID {
+		if t != nil && t.ID == tileID {
 			tile = t
 			break
 		}

@@ -27,6 +27,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"time"
 
 	"github.com/lafriks/go-tiled"
 	"github.com/lafriks/go-tiled/internal/utils"
@@ -79,6 +80,53 @@ func (r *Renderer) _renderGroup(group *tiled.Group) error {
 	return nil
 }
 
+// RenderGroupAt renders a single group at the given point in the animation
+// timeline, sampling animated tiles and tile objects like RenderLayerAt.
+// RenderGroup remains the static, time-independent variant.
+func (r *Renderer) RenderGroupAt(groupID int, elapsed time.Duration) error {
+	if groupID >= len(r.m.Groups) {
+		return ErrOutOfBounds
+	}
+
+	return r._renderGroupAt(r.m.Groups[groupID], elapsed)
+}
+
+// RenderVisibleGroupsAt renders all visible groups at the given point in the
+// animation timeline.
+func (r *Renderer) RenderVisibleGroupsAt(elapsed time.Duration) error {
+	for _, group := range r.m.Groups {
+		if !group.Visible {
+			continue
+		}
+		if err := r._renderGroupAt(group, elapsed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Renderer) _renderGroupAt(group *tiled.Group, elapsed time.Duration) error {
+	for _, layer := range group.Layers {
+		if !layer.Visible {
+			continue
+		}
+		if err := r._renderLayerAt(layer, elapsed, true); err != nil {
+			return err
+		}
+	}
+
+	for _, objectGroup := range group.ObjectGroups {
+		if !objectGroup.Visible {
+			continue
+		}
+		if err := r._renderObjectGroupAt(objectGroup, elapsed, true); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // RenderVisibleLayersAndObjectGroups render all layers and object groups, layer first, objectGroup second
 // so the order may be incorrect,
 // you may put them into different groups, then call RenderVisibleGroups
@@ -104,6 +152,30 @@ func (r *Renderer) RenderVisibleObjectGroups() error {
 	return nil
 }
 
+// RenderVisibleObjectGroupsAt renders all visible object groups at the given
+// point in the animation timeline.
+func (r *Renderer) RenderVisibleObjectGroupsAt(elapsed time.Duration) error {
+	for i, layer := range r.m.ObjectGroups {
+		if !layer.Visible {
+			continue
+		}
+		if err := r.RenderObjectGroupAt(i, elapsed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RenderVisibleLayersAndObjectGroupsAt renders all visible layers and object
+// groups at the given point in the animation timeline, in the same order as
+// RenderVisibleLayersAndObjectGroups.
+func (r *Renderer) RenderVisibleLayersAndObjectGroupsAt(elapsed time.Duration) error {
+	if err := r.RenderVisibleLayersAt(elapsed); err != nil {
+		return err
+	}
+	return r.RenderVisibleObjectGroupsAt(elapsed)
+}
+
 // RenderObjectGroup renders a single object group
 func (r *Renderer) RenderObjectGroup(i int) error {
 	if i >= len(r.m.ObjectGroups) {
@@ -114,6 +186,17 @@ func (r *Renderer) RenderObjectGroup(i int) error {
 	return r._renderObjectGroup(layer)
 }
 
+// RenderObjectGroupAt renders a single object group at the given point in the
+// animation timeline, sampling animated tile objects.
+func (r *Renderer) RenderObjectGroupAt(i int, elapsed time.Duration) error {
+	if i >= len(r.m.ObjectGroups) {
+		return ErrOutOfBounds
+	}
+
+	layer := r.m.ObjectGroups[i]
+	return r._renderObjectGroupAt(layer, elapsed, true)
+}
+
 // positionedObject pairs an object with its already-projected screen position,
 // so sorting and rendering both use one, orientation-correct, source of truth.
 type positionedObject struct {
@@ -122,6 +205,13 @@ type positionedObject struct {
 }
 
 func (r *Renderer) _renderObjectGroup(objectGroup *tiled.ObjectGroup) error {
+	return r._renderObjectGroupAt(objectGroup, 0, false)
+}
+
+// _renderObjectGroupAt draws an object group, sampling animated tile objects at
+// elapsed when animate is true. Objects that are not tile objects are
+// unaffected by the animation timeline.
+func (r *Renderer) _renderObjectGroupAt(objectGroup *tiled.ObjectGroup, elapsed time.Duration, animate bool) error {
 	objs := make([]positionedObject, len(objectGroup.Objects))
 	for i, obj := range objectGroup.Objects {
 		sx, sy := r.engine.PixelToScreenCoords(obj.X, obj.Y)
@@ -140,7 +230,7 @@ func (r *Renderer) _renderObjectGroup(objectGroup *tiled.ObjectGroup) error {
 	})
 
 	for _, obj := range objs {
-		if err := r.renderOneObject(objectGroup, obj.obj, obj.sx, obj.sy); err != nil {
+		if err := r.renderOneObjectAt(objectGroup, obj.obj, obj.sx, obj.sy, elapsed, animate); err != nil {
 			return err
 		}
 	}
@@ -164,6 +254,13 @@ func (r *Renderer) RenderGroupObjectGroup(groupID, objectGroupID int) error {
 }
 
 func (r *Renderer) renderOneObject(layer *tiled.ObjectGroup, o *tiled.Object, screenX, screenY float64) error {
+	return r.renderOneObjectAt(layer, o, screenX, screenY, 0, false)
+}
+
+// renderOneObjectAt draws a single object. Tile objects (those with a GID) are
+// sampled at elapsed when animate is true, so animated tiles placed as objects
+// show the same frame as the same tile placed on a tile layer.
+func (r *Renderer) renderOneObjectAt(layer *tiled.ObjectGroup, o *tiled.Object, screenX, screenY float64, elapsed time.Duration, animate bool) error {
 	if !o.Visible {
 		return nil
 	}
@@ -178,7 +275,7 @@ func (r *Renderer) renderOneObject(layer *tiled.ObjectGroup, o *tiled.Object, sc
 		return err
 	}
 
-	img, err := r.getTileImage(tile)
+	img, err := r.getTileImageAt(tile, elapsed, animate)
 	if err != nil {
 		return err
 	}
