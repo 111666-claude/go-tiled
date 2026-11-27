@@ -64,6 +64,12 @@ type Renderer struct {
 	tileCache map[uint32]image.Image
 	engine    RendererEngine
 	fs        fs.FS
+
+	// ObjectOutlines, when set, makes the object group render functions also
+	// draw outlines for shape objects (rectangles, polygons and polylines).
+	// Tile objects are still drawn as tile images. Leave it nil to keep the
+	// default rendering unchanged.
+	ObjectOutlines *OutlineOptions
 }
 
 // NewRenderer creates new rendering engine instance.

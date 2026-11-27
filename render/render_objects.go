@@ -131,6 +131,12 @@ func (r *Renderer) _renderObjectGroup(objectGroup *tiled.ObjectGroup) error {
 			return err
 		}
 	}
+
+	// When the caller opted in, draw shape outlines on top of the tile objects.
+	// This is off by default so existing renders are unchanged.
+	if r.ObjectOutlines != nil {
+		return r._renderObjectGroupOutlines(objectGroup, *r.ObjectOutlines)
+	}
 	return nil
 }
 
