@@ -24,6 +24,7 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -47,6 +48,9 @@ var (
 
 	// ErrOutOfBounds represents an error that the index is out of bounds
 	ErrOutOfBounds = errors.New("tiled/render: index out of bounds")
+
+	// ErrUnsupportedBlendMode represents an error in the unsupported layer blend mode.
+	ErrUnsupportedBlendMode = errors.New("tiled/render: unsupported blend mode")
 )
 
 // RendererEngine is the interface implemented by objects that provide rendering engine for Tiled maps.
@@ -170,6 +174,24 @@ func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
 		return ErrUnsupportedRenderOrder
 	}
 
+	// Layers with a non-normal blend mode are first rendered into their own
+	// buffer (applying tile alpha and layer opacity) and then composited over
+	// the accumulated result using the blend mode semantics.
+	target := r.Result
+	var blend blendFunc
+	switch layer.BlendMode {
+	case "", "normal":
+	case "multiply":
+		blend = blendMultiply
+	case "screen":
+		blend = blendScreen
+	default:
+		return fmt.Errorf("%w: %q", ErrUnsupportedBlendMode, layer.BlendMode)
+	}
+	if blend != nil {
+		target = image.NewNRGBA(r.Result.Bounds())
+	}
+
 	i := 0
 	for y := ys; y*yi < ye; y = y + yi {
 		for x := xs; x*xi < xe; x = x + xi {
@@ -189,16 +211,65 @@ func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
 			if layer.Opacity < 1 {
 				mask := image.NewUniform(color.Alpha{uint8(layer.Opacity * 255)})
 
-				draw.DrawMask(r.Result, rect, img, img.Bounds().Min, mask, mask.Bounds().Min, draw.Over)
+				draw.DrawMask(target, rect, img, img.Bounds().Min, mask, mask.Bounds().Min, draw.Over)
 			} else {
-				draw.Draw(r.Result, rect, img, img.Bounds().Min, draw.Over)
+				draw.Draw(target, rect, img, img.Bounds().Min, draw.Over)
 			}
 
 			i++
 		}
 	}
 
+	if blend != nil {
+		compositeBlend(r.Result, target, blend)
+	}
+
 	return nil
+}
+
+// blendFunc blends a backdrop color channel cb with a source color channel cs,
+// all normalized to the 0-1 range.
+type blendFunc func(cb, cs float64) float64
+
+// blendMultiply multiplies the backdrop and source color channels.
+func blendMultiply(cb, cs float64) float64 {
+	return cb * cs
+}
+
+// blendScreen inverts, multiplies and inverts the backdrop and source color channels.
+func blendScreen(cb, cs float64) float64 {
+	return 1 - (1-cb)*(1-cs)
+}
+
+// compositeBlend composites the src layer buffer over dst using the given blend
+// function. Source pixels carry both their tile alpha and the layer opacity.
+// The blend is applied between the source color and the backdrop color and the
+// result is composited with source-over, following the PDF/CSS blend model:
+//
+//	αo = αs + αb·(1-αs)
+//	Co = [αs·(1-αb)·Cs + αs·αb·B(Cb,Cs) + (1-αs)·αb·Cb] / αo
+func compositeBlend(dst, src *image.NRGBA, blend blendFunc) {
+	bounds := src.Bounds().Intersect(dst.Bounds())
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			si := src.PixOffset(x, y)
+			sa := float64(src.Pix[si+3]) / 0xff
+			if sa == 0 {
+				continue
+			}
+
+			di := dst.PixOffset(x, y)
+			da := float64(dst.Pix[di+3]) / 0xff
+			oa := sa + da*(1-sa)
+			for c := 0; c < 3; c++ {
+				cs := float64(src.Pix[si+c]) / 0xff
+				cb := float64(dst.Pix[di+c]) / 0xff
+				co := (sa*(1-da)*cs + sa*da*blend(cb, cs) + (1-sa)*da*cb) / oa
+				dst.Pix[di+c] = uint8(co*0xff + 0.5)
+			}
+			dst.Pix[di+3] = uint8(oa*0xff + 0.5)
+		}
+	}
 }
 
 // RenderGroupLayer renders single map layer in a certain group.

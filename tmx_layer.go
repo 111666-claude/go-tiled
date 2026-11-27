@@ -74,6 +74,9 @@ type Layer struct {
 	Class string `xml:"class,attr"`
 	// The opacity of the layer as a value from 0 to 1. Defaults to 1.
 	Opacity float32 `xml:"opacity,attr"`
+	// The blend mode used to composite this layer over the layers below it,
+	// e.g. "normal", "multiply" or "screen". Empty string means normal. (since Tiled 1.11)
+	BlendMode string `xml:"blendmode,attr"`
 	// Whether the layer is shown (1) or hidden (0). Defaults to 1.
 	Visible bool `xml:"visible,attr"`
 	// Rendering offset for this layer in pixels. Defaults to 0. (since 0.14)
