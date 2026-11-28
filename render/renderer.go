@@ -24,6 +24,7 @@ package render
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -47,7 +48,18 @@ var (
 
 	// ErrOutOfBounds represents an error that the index is out of bounds
 	ErrOutOfBounds = errors.New("tiled/render: index out of bounds")
+
+	// ErrInvalidTileID represents an error that a layer tile's ID does not
+	// address a tile that exists in its tileset.
+	ErrInvalidTileID = errors.New("tiled/render: invalid tile ID")
 )
+
+// sourceCacheKey identifies a decoded tileset atlas image by its path. Two
+// tilesets that reference the same atlas file share one decoded source, while
+// different atlases stay independent.
+type sourceCacheKey struct {
+	path string
+}
 
 // RendererEngine is the interface implemented by objects that provide rendering engine for Tiled maps.
 type RendererEngine interface {
@@ -62,8 +74,15 @@ type Renderer struct {
 	m         *tiled.Map
 	Result    *image.NRGBA // The image result after rendering using the Render functions.
 	tileCache map[uint32]image.Image
-	engine    RendererEngine
-	fs        fs.FS
+	// sourceCache holds the decoded tileset atlas images that tile crops are
+	// taken from, so every crop of one atlas shares a single decoded image.
+	sourceCache map[sourceCacheKey]image.Image
+	// tileIndex and sourceIndex track least-recently-used order for the two
+	// maps above and bound how many images each keeps.
+	tileIndex   *cacheIndex[uint32]
+	sourceIndex *cacheIndex[sourceCacheKey]
+	engine      RendererEngine
+	fs          fs.FS
 }
 
 // NewRenderer creates new rendering engine instance.
@@ -73,7 +92,14 @@ func NewRenderer(m *tiled.Map) (*Renderer, error) {
 
 // NewRendererWithFileSystem creates new rendering engine instance with a custom file system.
 func NewRendererWithFileSystem(m *tiled.Map, fs fs.FS) (*Renderer, error) {
-	r := &Renderer{m: m, tileCache: make(map[uint32]image.Image), fs: fs}
+	r := &Renderer{
+		m:           m,
+		tileCache:   make(map[uint32]image.Image),
+		sourceCache: make(map[sourceCacheKey]image.Image),
+		tileIndex:   newCacheIndex[uint32](DefaultTileCacheSize),
+		sourceIndex: newCacheIndex[sourceCacheKey](DefaultSourceCacheSize),
+		fs:          fs,
+	}
 	if r.m.Orientation == "orthogonal" {
 		r.engine = &OrthogonalRendererEngine{}
 	} else {
@@ -86,6 +112,79 @@ func NewRendererWithFileSystem(m *tiled.Map, fs fs.FS) (*Renderer, error) {
 	return r, nil
 }
 
+// SetTileCacheSize sets the maximum number of cropped tile images the
+// renderer keeps. Tile images are only cropped when they are actually drawn,
+// so this only bounds caches that grow from real usage. Passing a negative
+// value disables eviction (unbounded); zero keeps no tile images cached.
+// Changing the size keeps the most recently used entries and drops the rest.
+func (r *Renderer) SetTileCacheSize(limit int) {
+	r.ensureCaches()
+	r.evictTiles(r.tileIndex.setLimit(limit))
+}
+
+// SetSourceCacheSize sets the maximum number of decoded tileset source images
+// the renderer keeps. A negative value disables eviction (unbounded) and zero
+// keeps no decoded sources, so every crop decodes its source file again.
+// Changing the size keeps the most recently used entries and drops the rest.
+func (r *Renderer) SetSourceCacheSize(limit int) {
+	r.ensureCaches()
+	r.evictSources(r.sourceIndex.setLimit(limit))
+}
+
+// ClearCaches drops all cropped tile images and decoded source images. Drawing
+// afterwards re-decodes and re-crops exactly the tiles it needs, with the same
+// pixels as before clearing.
+func (r *Renderer) ClearCaches() {
+	r.ClearTileCache()
+	r.ClearSourceCache()
+}
+
+// ClearTileCache drops all cropped tile images while keeping decoded source
+// images, so the next draw re-crops from memory instead of re-reading files.
+func (r *Renderer) ClearTileCache() {
+	limit := DefaultTileCacheSize
+	if r.tileIndex != nil {
+		limit = r.tileIndex.limit
+	}
+	r.tileCache = make(map[uint32]image.Image)
+	r.tileIndex = newCacheIndex[uint32](limit)
+}
+
+// ClearSourceCache drops all decoded tileset source images while keeping the
+// cropped tile images. Crops are independent copies, so already drawn tiles
+// stay valid; only a crop not yet cached needs to decode its source again.
+func (r *Renderer) ClearSourceCache() {
+	limit := DefaultSourceCacheSize
+	if r.sourceIndex != nil {
+		limit = r.sourceIndex.limit
+	}
+	r.sourceCache = make(map[sourceCacheKey]image.Image)
+	r.sourceIndex = newCacheIndex[sourceCacheKey](limit)
+}
+
+// TileCacheSize returns the number of cropped tile images currently cached.
+func (r *Renderer) TileCacheSize() int {
+	return len(r.tileCache)
+}
+
+// SourceCacheSize returns the number of decoded tileset source images
+// currently cached.
+func (r *Renderer) SourceCacheSize() int {
+	return len(r.sourceCache)
+}
+
+func (r *Renderer) evictTiles(keys []uint32) {
+	for _, key := range keys {
+		delete(r.tileCache, key)
+	}
+}
+
+func (r *Renderer) evictSources(keys []sourceCacheKey) {
+	for _, key := range keys {
+		delete(r.sourceCache, key)
+	}
+}
+
 func (r *Renderer) open(f string) (io.ReadCloser, error) {
 	if r.fs == nil {
 		return os.Open(filepath.FromSlash(f))
@@ -93,49 +192,160 @@ func (r *Renderer) open(f string) (io.ReadCloser, error) {
 	return r.fs.Open(filepath.ToSlash(f))
 }
 
+// getTileImage returns the tile's image together with the engine-specific
+// rotation for the tile's flips. Tile images are cropped from their tileset
+// source on first use only, so drawing a single tile from a large atlas does
+// not materialize the rest of the atlas.
 func (r *Renderer) getTileImage(tile *tiled.LayerTile) (image.Image, error) {
-	timg, ok := r.tileCache[tile.Tileset.FirstGID+tile.ID]
-	if ok {
-		return r.engine.RotateTileImage(tile, timg), nil
-	}
-	// Precache all tiles in tileset
-	if tile.Tileset.Image == nil {
-		for i := 0; i < len(tile.Tileset.Tiles); i++ {
-			if tile.Tileset.Tiles[i].ID == tile.ID {
-				sf, err := r.open(tile.Tileset.GetFileFullPath(tile.Tileset.Tiles[i].Image.Source))
-				if err != nil {
-					return nil, err
-				}
-				defer sf.Close()
-				timg, _, err = image.Decode(sf)
-				if err != nil {
-					return nil, err
-				}
-				r.tileCache[tile.Tileset.FirstGID+tile.ID] = timg
-			}
-		}
-	} else {
-		sf, err := r.open(tile.Tileset.GetFileFullPath(tile.Tileset.Image.Source))
-		if err != nil {
-			return nil, err
-		}
-		defer sf.Close()
-
-		img, _, err := image.Decode(sf)
-		if err != nil {
-			return nil, err
-		}
-
-		for i := uint32(0); i < uint32(tile.Tileset.TileCount); i++ {
-			rect := tile.Tileset.GetTileRect(i)
-			r.tileCache[i+tile.Tileset.FirstGID] = imaging.Crop(img, rect)
-			if tile.ID == i {
-				timg = r.tileCache[i+tile.Tileset.FirstGID]
-			}
-		}
+	if tile == nil || tile.Tileset == nil {
+		return nil, fmt.Errorf("%w: tile has no tileset", ErrInvalidTileID)
 	}
 
-	return r.engine.RotateTileImage(tile, timg), nil
+	r.ensureCaches()
+
+	key := tile.Tileset.FirstGID + tile.ID
+	if img, ok := r.tileCache[key]; ok {
+		r.evictTiles(r.tileIndex.record(key))
+		return r.engine.RotateTileImage(tile, img), nil
+	}
+
+	img, err := r.loadTileImage(tile)
+	if err != nil {
+		return nil, err
+	}
+
+	r.tileCache[key] = img
+	r.evictTiles(r.tileIndex.record(key))
+
+	return r.engine.RotateTileImage(tile, img), nil
+}
+
+// ensureCaches lazily initializes the cache fields so a Renderer assembled
+// outside NewRendererWithFileSystem still behaves as a bounded cache instead
+// of panicking.
+func (r *Renderer) ensureCaches() {
+	if r.tileCache == nil {
+		r.tileCache = make(map[uint32]image.Image)
+	}
+	if r.sourceCache == nil {
+		r.sourceCache = make(map[sourceCacheKey]image.Image)
+	}
+	if r.tileIndex == nil {
+		r.tileIndex = newCacheIndex[uint32](DefaultTileCacheSize)
+	}
+	if r.sourceIndex == nil {
+		r.sourceIndex = newCacheIndex[sourceCacheKey](DefaultSourceCacheSize)
+	}
+}
+
+// loadTileImage produces the unflipped tile image, either by cropping the
+// tileset atlas or by decoding the tile's own image collection entry. Errors
+// for invalid IDs and undecodable images are returned before anything is
+// cached, so a bad tile never leaves a partial cache entry.
+func (r *Renderer) loadTileImage(tile *tiled.LayerTile) (image.Image, error) {
+	ts := tile.Tileset
+	if ts == nil {
+		return nil, fmt.Errorf("%w: tile has no tileset", ErrInvalidTileID)
+	}
+
+	if ts.Image == nil {
+		return r.loadImageCollectionTile(ts, tile.ID)
+	}
+
+	if ts.TileCount > 0 && uint64(tile.ID) >= uint64(ts.TileCount) {
+		return nil, fmt.Errorf("%w: tile %d is outside tileset %q (tile count %d)",
+			ErrInvalidTileID, tile.ID, ts.Name, ts.TileCount)
+	}
+	if err := checkAtlasGeometry(ts); err != nil {
+		return nil, err
+	}
+
+	atlas, err := r.loadSource(sourceCacheKey{path: ts.GetFileFullPath(ts.Image.Source)})
+	if err != nil {
+		return nil, err
+	}
+
+	crop := imaging.Crop(atlas, ts.GetTileRect(tile.ID))
+	if crop.Bounds().Empty() {
+		return nil, fmt.Errorf("%w: tile %d is outside the image of tileset %q",
+			ErrInvalidTileID, tile.ID, ts.Name)
+	}
+
+	return crop, nil
+}
+
+// checkAtlasGeometry rejects atlas tilesets whose dimensions would make
+// Tileset.GetTileRect divide by zero. Such a tileset could never have produced
+// a valid crop, so reporting it is more useful than a panic.
+func checkAtlasGeometry(ts *tiled.Tileset) error {
+	if ts.Columns > 0 {
+		return nil
+	}
+	tileStep := ts.TileWidth + ts.Spacing
+	if ts.Image.Width <= 0 || tileStep <= 0 || ts.Image.Width/tileStep <= 0 {
+		return fmt.Errorf("%w: tileset %q has no usable atlas geometry (image width %d, tile width %d, spacing %d)",
+			ErrInvalidTileID, ts.Name, ts.Image.Width, ts.TileWidth, ts.Spacing)
+	}
+	return nil
+}
+
+// loadImageCollectionTile decodes the single image that an image collection
+// tileset associates with the given tile ID. Unlike atlas tiles, the decoded
+// image is the tile itself, so it is only held in the tile cache.
+func (r *Renderer) loadImageCollectionTile(ts *tiled.Tileset, id uint32) (image.Image, error) {
+	var match *tiled.TilesetTile
+	for _, tsTile := range ts.Tiles {
+		if tsTile.ID == id {
+			// A malformed tileset may repeat an ID; the last definition wins,
+			// matching the order in which the original decoder cached them.
+			match = tsTile
+		}
+	}
+
+	if match == nil {
+		return nil, fmt.Errorf("%w: tile %d not found in tileset %q", ErrInvalidTileID, id, ts.Name)
+	}
+	if match.Image == nil {
+		return nil, fmt.Errorf("%w: tile %d in tileset %q has no image", ErrInvalidTileID, id, ts.Name)
+	}
+
+	return r.decodeImage(ts.GetFileFullPath(match.Image.Source))
+}
+
+// loadSource returns the decoded image for key, decoding and caching it on a
+// miss. Failed decodes are not cached, so a transiently bad file does not
+// poison later draws.
+func (r *Renderer) loadSource(key sourceCacheKey) (image.Image, error) {
+	if img, ok := r.sourceCache[key]; ok {
+		r.evictSources(r.sourceIndex.record(key))
+		return img, nil
+	}
+
+	img, err := r.decodeImage(key.path)
+	if err != nil {
+		return nil, err
+	}
+
+	r.sourceCache[key] = img
+	r.evictSources(r.sourceIndex.record(key))
+
+	return img, nil
+}
+
+// decodeImage opens and decodes a single image file.
+func (r *Renderer) decodeImage(path string) (image.Image, error) {
+	sf, err := r.open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer sf.Close()
+
+	img, _, err := image.Decode(sf)
+	if err != nil {
+		return nil, err
+	}
+
+	return img, nil
 }
 
 func (r *Renderer) _renderLayer(layer *tiled.Layer) error {
