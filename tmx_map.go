@@ -23,6 +23,7 @@ SOFTWARE.
 package tiled
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"path/filepath"
@@ -110,6 +111,59 @@ type Map struct {
 	ImageLayers []*ImageLayer `xml:"imagelayer"`
 	// Group layers
 	Groups []*Group `xml:"group"`
+	// All layers (tile layers, object groups, image layers and group layers) in
+	// the exact order they appear in the TMX file. This is the order in which
+	// the layers are rendered by Tiled. Exactly one field of each entry is set.
+	LayerEntries []*LayerEntry `xml:"-"`
+}
+
+// LayerEntry represents a single map layer of any kind (tile layer, object
+// group, image layer or group layer) in the order layers appear in the TMX
+// file. Exactly one of the fields is non-nil.
+type LayerEntry struct {
+	// Tile layer. Set only if this entry is a tile layer.
+	Layer *Layer
+	// Object group. Set only if this entry is an object group.
+	ObjectGroup *ObjectGroup
+	// Image layer. Set only if this entry is an image layer.
+	ImageLayer *ImageLayer
+	// Group layer. Set only if this entry is a group layer.
+	Group *Group
+}
+
+// Visible reports whether the layer referenced by this entry is visible.
+func (e *LayerEntry) Visible() bool {
+	switch {
+	case e.Layer != nil:
+		return e.Layer.Visible
+	case e.ObjectGroup != nil:
+		return e.ObjectGroup.Visible
+	case e.ImageLayer != nil:
+		return e.ImageLayer.Visible
+	case e.Group != nil:
+		return e.Group.Visible
+	}
+	return false
+}
+
+// decodeAttrs decodes only the attributes of the given start element into v,
+// which must be a struct using the same `xml:"...,attr"` tags as when decoding
+// the full element. It works by re-encoding the attributes as an empty element
+// and unmarshalling it, so attribute handling stays defined in one place.
+func decodeAttrs(v interface{}, start xml.StartElement) error {
+	var buf bytes.Buffer
+	buf.WriteByte('<')
+	buf.WriteString(start.Name.Local)
+	for _, attr := range start.Attr {
+		buf.WriteByte(' ')
+		buf.WriteString(attr.Name.Local)
+		buf.WriteString(`="`)
+		// bytes.Buffer never returns an error
+		_ = xml.EscapeText(&buf, []byte(attr.Value))
+		buf.WriteByte('"')
+	}
+	buf.WriteString("/>")
+	return xml.Unmarshal(buf.Bytes(), v)
 }
 
 func (m *Map) initTileset(ts *Tileset) error {
@@ -181,8 +235,75 @@ func (m *Map) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	}
 	item.SetDefaults()
 
-	if err := d.DecodeElement(&item, &start); err != nil {
+	if err := decodeAttrs(&item, start); err != nil {
 		return err
+	}
+
+	// Decode child elements one by one so that the original order of the
+	// different layer kinds (which Tiled uses as the rendering order) can be
+	// preserved in LayerEntries.
+loop:
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+
+		switch se := tok.(type) {
+		case xml.StartElement:
+			switch se.Name.Local {
+			case "layer":
+				layer := &Layer{}
+				if err := d.DecodeElement(layer, &se); err != nil {
+					return err
+				}
+				item.Layers = append(item.Layers, layer)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{Layer: layer})
+			case "objectgroup":
+				objectGroup := &ObjectGroup{}
+				if err := d.DecodeElement(objectGroup, &se); err != nil {
+					return err
+				}
+				item.ObjectGroups = append(item.ObjectGroups, objectGroup)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{ObjectGroup: objectGroup})
+			case "imagelayer":
+				imageLayer := &ImageLayer{}
+				if err := d.DecodeElement(imageLayer, &se); err != nil {
+					return err
+				}
+				item.ImageLayers = append(item.ImageLayers, imageLayer)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{ImageLayer: imageLayer})
+			case "group":
+				group := &Group{}
+				if err := d.DecodeElement(group, &se); err != nil {
+					return err
+				}
+				item.Groups = append(item.Groups, group)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{Group: group})
+			case "tileset":
+				tileset := &Tileset{}
+				if err := d.DecodeElement(tileset, &se); err != nil {
+					return err
+				}
+				item.Tilesets = append(item.Tilesets, tileset)
+			case "properties":
+				var properties struct {
+					Properties *Properties `xml:"property"`
+				}
+				if err := d.DecodeElement(&properties, &se); err != nil {
+					return err
+				}
+				item.Properties = properties.Properties
+			default:
+				if err := d.Skip(); err != nil {
+					return err
+				}
+			}
+		case xml.EndElement:
+			if se.Name == start.Name {
+				break loop
+			}
+		}
 	}
 
 	// Decode Groups data

@@ -37,6 +37,17 @@ func SortAnySlice[T any](data []T, lessMethod func(a, b T) bool) []T {
 	return s.data
 }
 
+// SortAnySliceStable stably sorts a slice with given less method, keeping
+// elements that compare equal in their original order
+func SortAnySliceStable[T any](data []T, lessMethod func(a, b T) bool) []T {
+	s := &sortable[T]{
+		data:       data,
+		lessMethod: lessMethod,
+	}
+	sort.Stable(s)
+	return s.data
+}
+
 type sortable[T any] struct {
 	data       []T
 	lessMethod func(a, b T) bool

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.9" tiledversion="1.9.2" orientation="orthogonal" renderorder="right-down" width="4" height="4" tilewidth="32" tileheight="32" infinite="0" nextlayerid="8" nextobjectid="5">
+ <tileset firstgid="1" source="tilesets/draworder.tsx"/>
+ <properties>
+  <property name="map-prop" value="map-value"/>
+ </properties>
+ <layer id="1" name="background" width="4" height="4">
+  <data encoding="csv">
+3,3,3,3,
+3,3,3,3,
+3,3,3,3,
+3,3,3,3
+</data>
+ </layer>
+ <group id="2" name="nested">
+  <properties>
+   <property name="group-prop" value="group-value"/>
+  </properties>
+  <layer id="3" name="group-tiles" width="4" height="4">
+   <data encoding="csv">
+0,0,0,0,
+0,0,0,0,
+0,0,0,0,
+0,0,0,4
+</data>
+  </layer>
+  <objectgroup id="4" name="group-objects" draworder="index">
+   <object id="1" gid="2" x="96" y="112" width="32" height="32"/>
+  </objectgroup>
+ </group>
+ <objectgroup id="5" name="objects" draworder="index">
+  <object id="2" gid="1" x="32" y="80" width="32" height="32"/>
+  <object id="3" gid="1" x="0" y="32" width="32" height="32" visible="0"/>
+ </objectgroup>
+ <layer id="6" name="foreground" width="4" height="4">
+  <data encoding="csv">
+0,0,0,0,
+0,2,0,0,
+0,0,0,0,
+0,0,0,0
+</data>
+ </layer>
+ <layer id="7" name="hidden" width="4" height="4" visible="0">
+  <data encoding="csv">
+2,2,2,2,
+2,2,2,2,
+2,2,2,2,
+2,2,2,2
+</data>
+ </layer>
+ <objectgroup id="8" name="hidden-objects" visible="0">
+  <object id="4" gid="1" x="64" y="64" width="32" height="32"/>
+ </objectgroup>
+</map>

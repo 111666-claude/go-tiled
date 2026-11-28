@@ -58,6 +58,10 @@ type Group struct {
 	ImageLayers []*ImageLayer `xml:"imagelayer"`
 	// Group layers
 	Groups []*Group `xml:"group"`
+	// All layers (tile layers, object groups, image layers and group layers) in
+	// the exact order they appear in the TMX file. Exactly one field of each
+	// entry is set.
+	LayerEntries []*LayerEntry `xml:"-"`
 }
 
 // UnmarshalXML decodes a single XML element beginning with the given start element.
@@ -65,8 +69,68 @@ func (g *Group) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
 	item := aliasGroup{}
 	item.SetDefaults()
 
-	if err := d.DecodeElement(&item, &start); err != nil {
+	if err := decodeAttrs(&item, start); err != nil {
 		return err
+	}
+
+	// Decode child elements one by one so that the original order of the
+	// different layer kinds is preserved in LayerEntries.
+loop:
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+
+		switch se := tok.(type) {
+		case xml.StartElement:
+			switch se.Name.Local {
+			case "layer":
+				layer := &Layer{}
+				if err := d.DecodeElement(layer, &se); err != nil {
+					return err
+				}
+				item.Layers = append(item.Layers, layer)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{Layer: layer})
+			case "objectgroup":
+				objectGroup := &ObjectGroup{}
+				if err := d.DecodeElement(objectGroup, &se); err != nil {
+					return err
+				}
+				item.ObjectGroups = append(item.ObjectGroups, objectGroup)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{ObjectGroup: objectGroup})
+			case "imagelayer":
+				imageLayer := &ImageLayer{}
+				if err := d.DecodeElement(imageLayer, &se); err != nil {
+					return err
+				}
+				item.ImageLayers = append(item.ImageLayers, imageLayer)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{ImageLayer: imageLayer})
+			case "group":
+				group := &Group{}
+				if err := d.DecodeElement(group, &se); err != nil {
+					return err
+				}
+				item.Groups = append(item.Groups, group)
+				item.LayerEntries = append(item.LayerEntries, &LayerEntry{Group: group})
+			case "properties":
+				var properties struct {
+					Properties Properties `xml:"property"`
+				}
+				if err := d.DecodeElement(&properties, &se); err != nil {
+					return err
+				}
+				item.Properties = properties.Properties
+			default:
+				if err := d.Skip(); err != nil {
+					return err
+				}
+			}
+		case xml.EndElement:
+			if se.Name == start.Name {
+				break loop
+			}
+		}
 	}
 
 	*g = (Group)(item)
@@ -87,6 +151,12 @@ func (g *Group) DecodeGroup(m *Map) error {
 	for i := 0; i < len(g.Layers); i++ {
 		l := g.Layers[i]
 		if err := l.DecodeLayer(m); err != nil {
+			return err
+		}
+	}
+
+	for _, og := range g.ObjectGroups {
+		if err := og.DecodeObjectGroup(m); err != nil {
 			return err
 		}
 	}

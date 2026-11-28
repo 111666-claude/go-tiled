@@ -58,20 +58,54 @@ func (r *Renderer) RenderGroup(groupID int) error {
 }
 
 func (r *Renderer) _renderGroup(group *tiled.Group) error {
-	for _, layer := range group.Layers {
-		if !layer.Visible {
-			continue
+	if len(group.LayerEntries) == 0 {
+		// The group was not decoded from a TMX file, so no layer ordering
+		// information is available. Fall back to rendering tile layers
+		// first and object groups second.
+		for _, layer := range group.Layers {
+			if !layer.Visible {
+				continue
+			}
+			if err := r._renderLayer(layer); err != nil {
+				return err
+			}
 		}
-		if err := r._renderLayer(layer); err != nil {
-			return err
+
+		for _, objectGroup := range group.ObjectGroups {
+			if !objectGroup.Visible {
+				continue
+			}
+			if err := r._renderObjectGroup(objectGroup); err != nil {
+				return err
+			}
 		}
+
+		return nil
 	}
 
-	for _, objectGroup := range group.ObjectGroups {
-		if !objectGroup.Visible {
+	return r._renderLayerEntries(group.LayerEntries)
+}
+
+// _renderLayerEntries renders visible layers in the order they appear in the
+// TMX file, recursing into group layers.
+func (r *Renderer) _renderLayerEntries(entries []*tiled.LayerEntry) error {
+	for _, entry := range entries {
+		if !entry.Visible() {
 			continue
 		}
-		if err := r._renderObjectGroup(objectGroup); err != nil {
+
+		var err error
+		switch {
+		case entry.Layer != nil:
+			err = r._renderLayer(entry.Layer)
+		case entry.ObjectGroup != nil:
+			err = r._renderObjectGroup(entry.ObjectGroup)
+		case entry.Group != nil:
+			err = r._renderGroup(entry.Group)
+		default:
+			// Image layers are not supported by the renderer, skip them.
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -79,16 +113,21 @@ func (r *Renderer) _renderGroup(group *tiled.Group) error {
 	return nil
 }
 
-// RenderVisibleLayersAndObjectGroups render all layers and object groups, layer first, objectGroup second
-// so the order may be incorrect,
-// you may put them into different groups, then call RenderVisibleGroups
+// RenderVisibleLayersAndObjectGroups renders all visible tile layers, object
+// groups and group layers in the order they appear in the TMX file, which is
+// the order Tiled itself composites them.
 func (r *Renderer) RenderVisibleLayersAndObjectGroups() error {
-	// TODO: The order maybe incorrect
-
-	if err := r.RenderVisibleLayers(); err != nil {
-		return err
+	if len(r.m.LayerEntries) == 0 {
+		// The map was not decoded from a TMX file, so no layer ordering
+		// information is available. Fall back to rendering tile layers
+		// first and object groups second.
+		if err := r.RenderVisibleLayers(); err != nil {
+			return err
+		}
+		return r.RenderVisibleObjectGroups()
 	}
-	return r.RenderVisibleObjectGroups()
+
+	return r._renderLayerEntries(r.m.LayerEntries)
 }
 
 // RenderVisibleObjectGroups renders all visible object groups
@@ -117,14 +156,25 @@ func (r *Renderer) RenderObjectGroup(i int) error {
 func (r *Renderer) _renderObjectGroup(objectGroup *tiled.ObjectGroup) error {
 	objs := objectGroup.Objects
 
-	// sort objects from left top to right down
-	objs = utils.SortAnySlice(objs, func(a, b *tiled.Object) bool {
-		if a.Y != b.Y {
-			return a.Y < b.Y
-		}
+	switch objectGroup.DrawOrder {
+	case "", "topdown":
+		// sort objects from left top to right down without modifying the
+		// original object order, keeping objects with equal positions in
+		// their original (TMX file) order
+		objs = make([]*tiled.Object, len(objectGroup.Objects))
+		copy(objs, objectGroup.Objects)
+		objs = utils.SortAnySliceStable(objs, func(a, b *tiled.Object) bool {
+			if a.Y != b.Y {
+				return a.Y < b.Y
+			}
 
-		return a.X < b.X
-	})
+			return a.X < b.X
+		})
+	case "index":
+		// objects are drawn in the order they appear in the TMX file
+	default:
+		return ErrUnsupportedDrawOrder
+	}
 
 	for _, obj := range objs {
 		if err := r.renderOneObject(objectGroup, obj); err != nil {

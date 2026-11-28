@@ -188,6 +188,77 @@ func TestGroup(t *testing.T) {
 	assert.Len(t, c.Groups, 0)
 }
 
+func entryKind(e *LayerEntry) string {
+	switch {
+	case e.Layer != nil:
+		return "layer"
+	case e.ObjectGroup != nil:
+		return "objectgroup"
+	case e.ImageLayer != nil:
+		return "imagelayer"
+	case e.Group != nil:
+		return "group"
+	}
+	return "unknown"
+}
+
+func entryKinds(entries []*LayerEntry) []string {
+	kinds := make([]string, len(entries))
+	for i, e := range entries {
+		kinds[i] = entryKind(e)
+	}
+	return kinds
+}
+
+func TestLayerEntriesOrder(t *testing.T) {
+	m, err := LoadFile(filepath.Join(GetAssetsDirectory(), "groups.tmx"))
+
+	assert.NoError(t, err)
+	assert.NotNil(t, m)
+
+	// top level: tile layer, then group A
+	assert.Equal(t, []string{"layer", "group"}, entryKinds(m.LayerEntries))
+	assert.Same(t, m.Layers[0], m.LayerEntries[0].Layer)
+	assert.Same(t, m.Groups[0], m.LayerEntries[1].Group)
+
+	// group A: group B, then image layer
+	a := m.Groups[0]
+	assert.Equal(t, []string{"group", "imagelayer"}, entryKinds(a.LayerEntries))
+
+	// group B: tile layer, then group C
+	b := a.Groups[0]
+	assert.Equal(t, []string{"layer", "group"}, entryKinds(b.LayerEntries))
+	assert.Same(t, b.Layers[0], b.LayerEntries[0].Layer)
+
+	// group C: object group
+	c := b.Groups[0]
+	assert.Equal(t, []string{"objectgroup"}, entryKinds(c.LayerEntries))
+	assert.Same(t, c.ObjectGroups[0], c.LayerEntries[0].ObjectGroup)
+}
+
+func TestLayerEntriesOrderSandwichedObjectGroup(t *testing.T) {
+	m, err := LoadFile(filepath.Join(GetAssetsDirectory(), "test_layer_order.tmx"))
+
+	assert.NoError(t, err)
+	assert.NotNil(t, m)
+
+	assert.Equal(t, []string{"layer", "group", "objectgroup", "layer", "layer", "objectgroup"},
+		entryKinds(m.LayerEntries))
+
+	// nested group keeps its own TMX order: tile layer, then object group
+	assert.Equal(t, []string{"layer", "objectgroup"}, entryKinds(m.Groups[0].LayerEntries))
+
+	// map and group level properties are still decoded
+	if assert.NotNil(t, m.Properties) && assert.Len(t, *m.Properties, 1) {
+		assert.Equal(t, "map-prop", (*m.Properties)[0].Name)
+		assert.Equal(t, "map-value", (*m.Properties)[0].Value)
+	}
+	if assert.Len(t, m.Groups[0].Properties, 1) {
+		assert.Equal(t, "group-prop", m.Groups[0].Properties[0].Name)
+		assert.Equal(t, "group-value", m.Groups[0].Properties[0].Value)
+	}
+}
+
 func TestFont(t *testing.T) {
 	m, err := LoadFile(filepath.Join(GetAssetsDirectory(), "font.tmx"))
 

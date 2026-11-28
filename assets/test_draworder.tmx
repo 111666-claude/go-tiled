@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.9" tiledversion="1.9.2" orientation="orthogonal" renderorder="right-down" width="4" height="4" tilewidth="32" tileheight="32" infinite="0" nextlayerid="6" nextobjectid="10">
+ <tileset firstgid="1" source="tilesets/draworder.tsx"/>
+ <objectgroup id="1" name="index" draworder="index">
+  <object id="1" gid="1" x="0" y="48" width="32" height="32"/>
+  <object id="2" gid="2" x="16" y="32" width="32" height="32"/>
+  <object id="3" gid="1" x="64" y="32" width="32" height="32" visible="0"/>
+ </objectgroup>
+ <objectgroup id="2" name="topdown">
+  <object id="4" gid="1" x="0" y="48" width="32" height="32"/>
+  <object id="5" gid="2" x="16" y="32" width="32" height="32"/>
+ </objectgroup>
+ <objectgroup id="3" name="same-y" draworder="topdown">
+  <object id="6" gid="1" x="0" y="32" width="32" height="32"/>
+  <object id="7" gid="3" x="0" y="32" width="32" height="32"/>
+  <object id="8" gid="2" x="0" y="32" width="32" height="32"/>
+ </objectgroup>
+ <objectgroup id="4" name="bogus" draworder="unsupported">
+  <object id="9" gid="1" x="0" y="32" width="32" height="32"/>
+ </objectgroup>
+</map>

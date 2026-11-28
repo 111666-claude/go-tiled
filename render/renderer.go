@@ -44,6 +44,8 @@ var (
 	ErrUnsupportedOrientation = errors.New("tiled/render: unsupported orientation")
 	// ErrUnsupportedRenderOrder represents an error in the unsupported order for rendering.
 	ErrUnsupportedRenderOrder = errors.New("tiled/render: unsupported render order")
+	// ErrUnsupportedDrawOrder represents an error in the unsupported object group draw order.
+	ErrUnsupportedDrawOrder = errors.New("tiled/render: unsupported draw order")
 
 	// ErrOutOfBounds represents an error that the index is out of bounds
 	ErrOutOfBounds = errors.New("tiled/render: index out of bounds")
