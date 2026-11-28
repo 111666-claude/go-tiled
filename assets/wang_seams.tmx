@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" width="4" height="2" tilewidth="16" tileheight="16" infinite="0" nextlayerid="2" nextobjectid="1">
+ <tileset firstgid="1" name="SeamTiles" tilewidth="16" tileheight="16" tilecount="7" columns="4">
+  <wangsets>
+   <wangset name="Seams" type="edge" tile="-1">
+    <wangcolor name="rock" color="#ff0000" tile="-1" probability="1"/>
+    <wangcolor name="grass" color="#00ff00" tile="-1" probability="1"/>
+    <wangcolor name="water" color="#0000ff" tile="-1" probability="1"/>
+    <wangtile tileid="0" wangid="1,0,1,0,1,0,1,0"/>
+    <wangtile tileid="1" wangid="1,0,1,0,1,0,1,0"/>
+    <wangtile tileid="2" wangid="3,0,3,0,2,0,2,0"/>
+    <wangtile tileid="3" wangid="1,0,1,0,1,0,1,0"/>
+    <wangtile tileid="4" wangid="1,0,1,0,1,0,2,0"/>
+    <wangtile tileid="5" wangid="1,0,1,0,1,0,1,0"/>
+    <wangtile tileid="6" wangid="2,0,1,0,1,0,1,0"/>
+   </wangset>
+  </wangsets>
+ </tileset>
+ <layer id="1" name="Ground" width="4" height="2">
+  <data encoding="csv">
+1,2,3,4,
+2147483653,6,7,0
+  </data>
+ </layer>
+</map>

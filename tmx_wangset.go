@@ -2,6 +2,7 @@ package tiled
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -120,9 +121,14 @@ func (w *WangSet) GetWangColors(tileID uint32) (map[WangPosition]*WangColor, err
 	for i, id := range wangIDs {
 		if id == 0 { // no color assigned if id is 0, set to nil
 			wangColors[WangPosition(i)] = nil
-		} else {
-			wangColors[WangPosition(i)] = w.WangColors[id-1]
+			continue
 		}
+		// A value larger than the number of declared colors is bad data. Return
+		// an error instead of indexing past the end of the slice.
+		if id > uint32(len(w.WangColors)) {
+			return nil, fmt.Errorf("wang id value %d at position %d references a missing wangcolor", id, i)
+		}
+		wangColors[WangPosition(i)] = w.WangColors[id-1]
 	}
 
 	return wangColors, nil

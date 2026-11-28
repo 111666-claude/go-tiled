@@ -57,3 +57,35 @@ func ExampleWangSet_GetWangColors() {
 	//   BottomLeft:  Water
 	//   TopLeft:     Rock
 }
+
+func ExampleMap_CheckWangSeams() {
+	mapPath := "assets/wang_seams.tmx"
+
+	tiledMap, err := tiled.LoadFile(mapPath)
+	if err != nil {
+		fmt.Printf("error parsing map: %s", err.Error())
+		os.Exit(2)
+	}
+
+	// Pick the Wang set defined by the tileset used on the layer.
+	wangSet := tiledMap.Tilesets[0].WangSets[0]
+
+	report, err := tiledMap.CheckWangSeams(tiledMap.Layers[0], wangSet)
+	if err != nil {
+		fmt.Printf("error checking seams: %s", err.Error())
+		os.Exit(2)
+	}
+
+	fmt.Printf("%d seams checked, %d conflicts, %d skipped cells\n",
+		report.Stats.EdgeSeamsChecked, len(report.Conflicts), report.Stats.UnusableCells)
+
+	for _, conflict := range report.Conflicts {
+		fmt.Println(conflict)
+	}
+
+	// Output:
+	// 8 seams checked, 3 conflicts, 0 skipped cells
+	// edge right: (1,0) right color 1 vs (2,0) left color 2
+	// edge right: (2,0) right color 3 vs (3,0) left color 1
+	// edge right: (0,1) right color 2 vs (1,1) left color 1
+}

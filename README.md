@@ -73,6 +73,29 @@ r, err := render.NewRendererWithFileSystem(tm, assets.Files)
 
 ```
 
+### Checking Wang seams
+
+`Map.CheckWangSeams` verifies that adjacent tiles agree on their Wang edge
+colors and that the corners meeting at each shared vertex agree as well. It
+accounts for the horizontal, vertical and diagonal flip flags stored in the
+layer's global tile IDs and never modifies the map or the Wang set.
+
+```go
+report, err := gameMap.CheckWangSeams(gameMap.Layers[0], gameMap.Tilesets[0].WangSets[0])
+if err != nil {
+    log.Fatal(err)
+}
+
+for _, conflict := range report.Conflicts {
+    fmt.Println(conflict) // stable cell coordinates, direction and both colors
+}
+```
+
+Empty cells, undefined colors, map borders, tiles from another tileset and
+malformed Wang IDs never produce a conflict; they are reported through
+`report.Issues` and summarized in `report.Stats`, so the check can be run
+repeatedly in CI.
+
 ## Documentation
 
 For further documentation, see <https://pkg.go.dev/github.com/lafriks/go-tiled> or run:
