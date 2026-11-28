@@ -73,6 +73,34 @@ r, err := render.NewRendererWithFileSystem(tm, assets.Files)
 
 ```
 
+### Map Validation
+A map can be decoded successfully while still referencing resources that do
+not exist or tile IDs that are out of range. `Map.Validate` performs a
+read-only semantic check of an already loaded map and returns every
+independently discoverable problem as a stable, ordered list of diagnostics;
+it never modifies the map or loads additional resources.
+
+```go
+gameMap, err := tiled.LoadFile(mapPath)
+if err != nil {
+    // syntax / decoding error
+    os.Exit(2)
+}
+
+if diags := gameMap.Validate(); len(diags) > 0 {
+    for _, d := range diags {
+        // d.Kind identifies the error type, e.g. tiled.DiagnosticTileOutOfRange
+        // Layer, object and tileset location fields are populated as relevant.
+        fmt.Printf("%s: %s\n", d.Kind, d.Message)
+    }
+}
+```
+
+The empty GID `0`, legal Tiled flip bits and sparse tile IDs (local IDs
+without an explicit `<tile>` element but inside the tileset) are treated as
+valid, and tilesets or templates that are not referenced by the map are not
+reported.
+
 ## Documentation
 
 For further documentation, see <https://pkg.go.dev/github.com/lafriks/go-tiled> or run:
