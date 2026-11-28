@@ -91,5 +91,12 @@ func (g *Group) DecodeGroup(m *Map) error {
 		}
 	}
 
+	for i := 0; i < len(g.ObjectGroups); i++ {
+		og := g.ObjectGroups[i]
+		if err := og.DecodeObjectGroup(m); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

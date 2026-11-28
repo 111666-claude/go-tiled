@@ -25,6 +25,7 @@ package tiled
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"path/filepath"
 )
 
@@ -149,23 +150,28 @@ func (m *Map) TileGIDToTile(gid uint32) (*LayerTile, error) {
 	gidBare := gid &^ tileFlip
 
 	for i := len(m.Tilesets) - 1; i >= 0; i-- {
-		if m.Tilesets[i].FirstGID <= gidBare {
-			ts := m.Tilesets[i]
-			if err := m.initTileset(ts); err != nil {
-				return nil, err
-			}
-			return &LayerTile{
-				ID:             gidBare - ts.FirstGID,
-				Tileset:        ts,
-				HorizontalFlip: gid&tileHorizontalFlipMask != 0,
-				VerticalFlip:   gid&tileVerticalFlipMask != 0,
-				DiagonalFlip:   gid&tileDiagonalFlipMask != 0,
-				Nil:            false,
-			}, nil
+		ts := m.Tilesets[i]
+		if ts.FirstGID > gidBare {
+			continue
 		}
+		if err := m.initTileset(ts); err != nil {
+			return nil, err
+		}
+		id := gidBare - ts.FirstGID
+		if !ts.hasTileID(id) {
+			return nil, fmt.Errorf("%w: %d does not match any tile in tileset %q", ErrInvalidTileGID, gid, ts.Name)
+		}
+		return &LayerTile{
+			ID:             id,
+			Tileset:        ts,
+			HorizontalFlip: gid&tileHorizontalFlipMask != 0,
+			VerticalFlip:   gid&tileVerticalFlipMask != 0,
+			DiagonalFlip:   gid&tileDiagonalFlipMask != 0,
+			Nil:            false,
+		}, nil
 	}
 
-	return nil, ErrInvalidTileGID
+	return nil, fmt.Errorf("%w: %d", ErrInvalidTileGID, gid)
 }
 
 // GetFileFullPath returns path to file relative to map file

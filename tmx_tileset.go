@@ -149,6 +149,29 @@ func (ts *Tileset) GetTileRect(tileID uint32) image.Rectangle {
 		(y+1)*ts.TileHeight+yOffset)
 }
 
+// hasTileID reports whether the given local tile ID exists in this tileset.
+func (ts *Tileset) hasTileID(id uint32) bool {
+	// Image collection tileset: tiles may have sparse IDs, so the tile
+	// list is authoritative.
+	if ts.Image == nil && len(ts.Tiles) > 0 {
+		for _, t := range ts.Tiles {
+			if t.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	// Atlas-style tileset: tiles are addressed sequentially, validate
+	// against the declared tile count when available.
+	if ts.TileCount > 0 {
+		return id < uint32(ts.TileCount)
+	}
+	// Not enough information to validate against (e.g. files saved before
+	// tilecount was introduced); accept the ID to preserve backwards
+	// compatibility.
+	return true
+}
+
 // GetTilesetTile returns TilesetTile by tileID
 func (ts *Tileset) GetTilesetTile(tileID uint32) (*TilesetTile, error) {
 	var tile *TilesetTile
